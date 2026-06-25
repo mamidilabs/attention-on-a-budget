@@ -1,16 +1,25 @@
-# tiny-gpt — a character-level language model from scratch
+# tiny-gpt — a small language model from scratch
 
 A small GPT (the same architecture behind ChatGPT, just tiny) that you train
-yourself on a plain text file. It learns to predict the next character, and by
+yourself on a plain text file. It learns to predict the next token, and by
 doing that over and over it learns to *generate* text from a prompt.
 
-The whole thing is ~400 lines of commented Python. Read the files top to bottom
+It supports two tokenizers, and switching between them is the single biggest
+lever on output quality:
+
+- **`char`** — one token per character. Tiny and simple, but the model invents
+  non-words. Good for understanding the mechanics.
+- **`bpe`** — subword tokens (GPT-2's, via `tiktoken`). The model works with
+  real word-fragments, so output is fluent English words. **This is the default.**
+
+The whole thing is ~450 lines of commented Python. Read the files top to bottom
 and you'll understand how modern language models actually work.
 
 ## How it works (the 30-second version)
 
-1. **Tokenize** — split text into pieces. Here, one piece = one character
-   (`tokenizer.py`). Each character becomes an integer id.
+1. **Tokenize** — split text into pieces. With `bpe`, pieces are subwords like
+   ` the` or `ing`; with `char`, one piece = one character (`tokenizer.py`).
+   Each piece becomes an integer id.
 2. **Embed** — turn each id into a learned vector, and add a vector for its
    *position* so the model knows the order.
 3. **Transformer blocks** — each block does two things: *attention* (every
@@ -29,12 +38,11 @@ text -> [token ids] -> embeddings -> Block x N -> next-char probabilities
 
 ## Setup
 
-Already done in this project, but for reference:
-
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate        # or: .venv/bin/python <script>
+source .venv/bin/activate        # or just call: .venv/bin/python <script>
 pip install -r requirements.txt
+bash download_data.sh            # fetches the training corpora into data/
 ```
 
 ## Train
@@ -43,22 +51,20 @@ pip install -r requirements.txt
 .venv/bin/python train.py
 ```
 
-This trains on `data/input.txt` (Shakespeare by default) and saves the model to
-`out/model.pt`. On Apple Silicon it uses the GPU (MPS) automatically; otherwise
-CPU. You'll see the loss drop — lower is better:
-
-```
-step     1 | train loss 4.23 | val loss 4.23
-step  2500 | train loss 1.65 | val loss 1.78
-step  5000 | train loss 1.48 | val loss 1.66
-```
+This trains a ~30M-parameter subword model on `data/wikitext2.txt` (clean modern
+English from Wikipedia) and saves to `out/model.pt`. On Apple Silicon it uses
+the GPU (MPS) automatically; otherwise CPU. You'll see the loss drop — lower is
+better. A full run takes a while on a laptop; subword models on real English
+need more compute than the char demo, so start small and scale up.
 
 Useful flags:
 
 ```bash
-.venv/bin/python train.py --max-iters 10000     # train longer = better text
-.venv/bin/python train.py --data data/mytext.txt # train on your own text
-.venv/bin/python train.py --n-layer 6 --n-embd 256  # bigger model
+.venv/bin/python train.py --tokenizer char --data data/input.txt  # the simple char demo
+.venv/bin/python train.py --max-iters 10000           # train longer = better text
+.venv/bin/python train.py --data data/mytext.txt      # train on your own text
+.venv/bin/python train.py --n-layer 8 --n-embd 512    # bigger model (needs more memory)
+.venv/bin/python train.py --batch-size 8              # lower if you hit out-of-memory
 ```
 
 Watch `val loss`: if it stops dropping (or rises) while `train loss` keeps
@@ -86,23 +92,26 @@ a few MB is great.
 
 | File            | What it is                                                |
 |-----------------|-----------------------------------------------------------|
-| `model.py`      | The GPT architecture: attention, MLP, blocks.             |
-| `tokenizer.py`  | Character ↔ integer mapping.                              |
-| `train.py`      | Data loading + the training loop.                         |
-| `generate.py`   | Load a checkpoint and sample text.                        |
-| `data/input.txt`| Training corpus (tiny Shakespeare).                       |
-| `out/`          | Saved model + tokenizer (created by training).            |
+| `model.py`        | The GPT architecture: attention, MLP, blocks.           |
+| `tokenizer.py`    | Char and subword (BPE) tokenizers.                      |
+| `train.py`        | Data loading + the training loop.                       |
+| `generate.py`     | Load a checkpoint and sample text.                      |
+| `chat.py`         | Interactive prompt loop.                                |
+| `download_data.sh`| Fetches the training corpora.                           |
+| `out/`            | Saved model + tokenizer (created by training).          |
 
 ## What this is *not*
 
-This is a learning tool. It won't match ChatGPT — it's ~1M parameters vs.
-hundreds of billions, trained on 1 MB vs. terabytes, and works on characters
-instead of subwords. But the core machinery is genuinely the same. Once this
+This is a learning tool. It won't match ChatGPT — it's tens of millions of
+parameters vs. hundreds of billions, trained on ~10 MB vs. terabytes, with no
+instruction tuning. So it *continues* text fluently but won't answer questions
+or follow commands. The core machinery, though, is genuinely the same. Once this
 clicks, look at [nanoGPT](https://github.com/karpathy/nanoGPT) for the next step.
 
 ## Ideas to go further
 
-- Train longer / make the model bigger and compare the loss.
+- Train longer and on more/cleaner English; watch the loss and output improve.
+- Make the model bigger (`--n-layer`, `--n-embd`) if you have the memory/time.
 - Try your own dataset and see what voice it picks up.
-- Switch to a subword tokenizer (e.g. `tiktoken`) for more coherent output.
-- Add learning-rate warmup/decay, or load pretrained GPT-2 weights.
+- To actually answer prompts, fine-tune a *pretrained* GPT-2 instead of training
+  from scratch — that's the realistic path to instruction-following on a laptop.

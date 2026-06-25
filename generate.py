@@ -11,7 +11,7 @@ import argparse
 import torch
 
 from model import GPT, GPTConfig
-from tokenizer import CharTokenizer
+from tokenizer import load_tokenizer
 from train import get_device
 
 
@@ -38,7 +38,7 @@ def main():
     model.load_state_dict(ckpt["model"])
     model.eval()
 
-    tokenizer = CharTokenizer.load(f"{args.out_dir}/tokenizer.json")
+    tokenizer = load_tokenizer(f"{args.out_dir}/tokenizer.json")
 
     # Encode the prompt into the model's "language" (integers).
     start_ids = tokenizer.encode(args.prompt)

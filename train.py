@@ -20,7 +20,7 @@ import time
 import torch
 
 from model import GPT, GPTConfig
-from tokenizer import CharTokenizer
+from tokenizer import build_tokenizer, save_tokenizer
 
 
 def get_device():
@@ -64,14 +64,16 @@ def estimate_loss(model, splits, block_size, batch_size, device, eval_iters=50):
 
 def main():
     p = argparse.ArgumentParser(description="Train a tiny char-level GPT.")
-    p.add_argument("--data", default="data/input.txt", help="path to a UTF-8 text file")
+    p.add_argument("--data", default="data/wikitext2.txt", help="path to a UTF-8 text file")
     p.add_argument("--out-dir", default="out", help="where to save checkpoints")
+    p.add_argument("--tokenizer", default="bpe", choices=["char", "bpe"],
+                   help="'bpe' = subword/real words (recommended); 'char' = per-character")
     p.add_argument("--max-iters", type=int, default=5000, help="number of training steps")
-    p.add_argument("--batch-size", type=int, default=32, help="sequences per step")
-    p.add_argument("--block-size", type=int, default=128, help="context length in characters")
-    p.add_argument("--n-layer", type=int, default=4)
-    p.add_argument("--n-head", type=int, default=4)
-    p.add_argument("--n-embd", type=int, default=128)
+    p.add_argument("--batch-size", type=int, default=16, help="sequences per step")
+    p.add_argument("--block-size", type=int, default=256, help="context length in tokens")
+    p.add_argument("--n-layer", type=int, default=6)
+    p.add_argument("--n-head", type=int, default=6)
+    p.add_argument("--n-embd", type=int, default=384)
     p.add_argument("--lr", type=float, default=3e-4, help="learning rate")
     p.add_argument("--eval-interval", type=int, default=250)
     p.add_argument("--seed", type=int, default=1337)
@@ -86,10 +88,12 @@ def main():
         text = f.read()
     print(f"Loaded {len(text):,} characters from {args.data}")
 
-    tokenizer = CharTokenizer.from_text(text)
-    print(f"Vocabulary size: {tokenizer.vocab_size} unique characters")
+    tokenizer = build_tokenizer(args.tokenizer, text)
+    print(f"Tokenizer: {args.tokenizer} | vocabulary size: {tokenizer.vocab_size:,}")
 
+    print("Encoding corpus into tokens (one-time)...")
     data = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+    print(f"Corpus is {len(data):,} tokens")
     # Hold out the last 10% as a validation set we never train on, so we can
     # tell whether the model is genuinely learning or just memorizing.
     n = int(0.9 * len(data))
@@ -129,7 +133,7 @@ def main():
     # --- Save -------------------------------------------------------------
     ckpt_path = os.path.join(args.out_dir, "model.pt")
     torch.save({"model": model.state_dict(), "config": config.__dict__}, ckpt_path)
-    tokenizer.save(os.path.join(args.out_dir, "tokenizer.json"))
+    save_tokenizer(tokenizer, os.path.join(args.out_dir, "tokenizer.json"))
     print(f"\nSaved checkpoint to {ckpt_path}")
     print(f"Now generate text with:  python generate.py --prompt \"Once upon a time\"")
 

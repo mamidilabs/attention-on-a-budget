@@ -18,7 +18,7 @@ import argparse
 import torch
 
 from model import GPT, GPTConfig
-from tokenizer import CharTokenizer
+from tokenizer import load_tokenizer
 from train import get_device
 
 
@@ -37,7 +37,7 @@ def main():
     model = GPT(GPTConfig(**ckpt["config"])).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
-    tokenizer = CharTokenizer.load(f"{args.out_dir}/tokenizer.json")
+    tokenizer = load_tokenizer(f"{args.out_dir}/tokenizer.json")
 
     max_tokens = args.max_new_tokens
     temperature = args.temperature
