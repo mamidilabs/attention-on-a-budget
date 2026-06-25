@@ -1,0 +1,138 @@
+"""
+Train the GPT on a text file.
+
+What training actually does, in one paragraph:
+We repeatedly grab a random chunk of text, show the model the chunk, and ask it
+to predict the next character at every position. We measure how wrong it was
+(the "loss"), then nudge every weight a tiny bit in the direction that would
+have made it less wrong (backpropagation + the optimizer). Do this tens of
+thousands of times and the model learns the statistics of the language.
+
+Run:
+    python train.py
+    python train.py --max-iters 2000 --data data/input.txt
+"""
+
+import argparse
+import os
+import time
+
+import torch
+
+from model import GPT, GPTConfig
+from tokenizer import CharTokenizer
+
+
+def get_device():
+    """Use the fastest available hardware automatically."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"          # Apple Silicon GPU
+    return "cpu"
+
+
+def get_batch(data, block_size, batch_size, device):
+    """
+    Pull `batch_size` random training examples.
+
+    x is a chunk of `block_size` characters; y is the same chunk shifted one
+    character to the left -- i.e. for every position in x, y holds the character
+    that should come next. That shift is the entire supervision signal.
+    """
+    ix = torch.randint(len(data) - block_size, (batch_size,))
+    x = torch.stack([data[i : i + block_size] for i in ix])
+    y = torch.stack([data[i + 1 : i + 1 + block_size] for i in ix])
+    return x.to(device), y.to(device)
+
+
+@torch.no_grad()
+def estimate_loss(model, splits, block_size, batch_size, device, eval_iters=50):
+    """Average the loss over a few batches so the numbers are less noisy."""
+    model.eval()
+    out = {}
+    for name, data in splits.items():
+        losses = torch.zeros(eval_iters)
+        for k in range(eval_iters):
+            x, y = get_batch(data, block_size, batch_size, device)
+            _, loss = model(x, y)
+            losses[k] = loss.item()
+        out[name] = losses.mean().item()
+    model.train()
+    return out
+
+
+def main():
+    p = argparse.ArgumentParser(description="Train a tiny char-level GPT.")
+    p.add_argument("--data", default="data/input.txt", help="path to a UTF-8 text file")
+    p.add_argument("--out-dir", default="out", help="where to save checkpoints")
+    p.add_argument("--max-iters", type=int, default=5000, help="number of training steps")
+    p.add_argument("--batch-size", type=int, default=32, help="sequences per step")
+    p.add_argument("--block-size", type=int, default=128, help="context length in characters")
+    p.add_argument("--n-layer", type=int, default=4)
+    p.add_argument("--n-head", type=int, default=4)
+    p.add_argument("--n-embd", type=int, default=128)
+    p.add_argument("--lr", type=float, default=3e-4, help="learning rate")
+    p.add_argument("--eval-interval", type=int, default=250)
+    p.add_argument("--seed", type=int, default=1337)
+    args = p.parse_args()
+
+    torch.manual_seed(args.seed)
+    device = get_device()
+    print(f"Using device: {device}")
+
+    # --- Data -------------------------------------------------------------
+    with open(args.data, "r", encoding="utf-8") as f:
+        text = f.read()
+    print(f"Loaded {len(text):,} characters from {args.data}")
+
+    tokenizer = CharTokenizer.from_text(text)
+    print(f"Vocabulary size: {tokenizer.vocab_size} unique characters")
+
+    data = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+    # Hold out the last 10% as a validation set we never train on, so we can
+    # tell whether the model is genuinely learning or just memorizing.
+    n = int(0.9 * len(data))
+    splits = {"train": data[:n], "val": data[n:]}
+
+    # --- Model ------------------------------------------------------------
+    config = GPTConfig(
+        vocab_size=tokenizer.vocab_size,
+        block_size=args.block_size,
+        n_layer=args.n_layer,
+        n_head=args.n_head,
+        n_embd=args.n_embd,
+    )
+    model = GPT(config).to(device)
+    print(f"Model has {model.num_params():,} parameters")
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+
+    # --- Training loop ----------------------------------------------------
+    os.makedirs(args.out_dir, exist_ok=True)
+    t0 = time.time()
+    for it in range(1, args.max_iters + 1):
+        # Evaluate periodically so you can watch progress.
+        if it % args.eval_interval == 0 or it == 1:
+            losses = estimate_loss(model, splits, args.block_size, args.batch_size, device)
+            dt = time.time() - t0
+            print(f"step {it:>5} | train loss {losses['train']:.3f} | "
+                  f"val loss {losses['val']:.3f} | {dt:.1f}s")
+
+        # One optimization step:
+        xb, yb = get_batch(splits["train"], args.block_size, args.batch_size, device)
+        _, loss = model(xb, yb)            # forward pass: how wrong are we?
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()                    # backward pass: compute gradients
+        optimizer.step()                   # nudge the weights
+
+    # --- Save -------------------------------------------------------------
+    ckpt_path = os.path.join(args.out_dir, "model.pt")
+    torch.save({"model": model.state_dict(), "config": config.__dict__}, ckpt_path)
+    tokenizer.save(os.path.join(args.out_dir, "tokenizer.json"))
+    print(f"\nSaved checkpoint to {ckpt_path}")
+    print(f"Now generate text with:  python generate.py --prompt \"Once upon a time\"")
+
+
+if __name__ == "__main__":
+    main()
