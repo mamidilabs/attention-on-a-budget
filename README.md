@@ -88,6 +88,23 @@ Drop any UTF-8 `.txt` file in `data/` (song lyrics, code, your essays, a book)
 and point `--data` at it. Bigger and cleaner = better. A few hundred KB minimum;
 a few MB is great.
 
+## Train on real web text (FineWeb-Edu)
+
+WikiText is small and full of `<unk>` placeholders. For natural, varied English,
+stream a slice of [FineWeb-Edu](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu)
+(Common Crawl, filtered for quality) — no `<unk>`, no artifacts:
+
+```bash
+.venv/bin/python download_fineweb.py --target-mb 500   # ~500 MB into data/web.txt
+.venv/bin/python train.py --data data/web.txt --max-iters 8000
+```
+
+The full dataset is 1.3 TB; this *streams* it and stops at your byte budget, so
+nothing huge is downloaded or held in memory. Note: you sample a fraction of the
+pool per run — progress is measured in steps and falling `val loss`, not epochs.
+On an M1 Pro, ~500 MB fits in RAM with the current code; for much larger slices
+you'd want a memory-mapped token cache.
+
 ## Files
 
 | File            | What it is                                                |
@@ -97,7 +114,8 @@ a few MB is great.
 | `train.py`        | Data loading + the training loop.                       |
 | `generate.py`     | Load a checkpoint and sample text.                      |
 | `chat.py`         | Interactive prompt loop.                                |
-| `download_data.sh`| Fetches the training corpora.                           |
+| `download_data.sh`| Fetches the small corpora (Shakespeare, WikiText-2).    |
+| `download_fineweb.py`| Streams a slice of FineWeb-Edu (real web text).      |
 | `out/`            | Saved model + tokenizer (created by training).          |
 
 ## What this is *not*
