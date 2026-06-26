@@ -76,6 +76,10 @@ def main():
     p.add_argument("--n-embd", type=int, default=384)
     p.add_argument("--lr", type=float, default=3e-4, help="learning rate")
     p.add_argument("--eval-interval", type=int, default=250)
+    p.add_argument("--init-from", default=None,
+                   help="path to a checkpoint to continue training from (resume). "
+                        "Restores weights, and the optimizer + step count if present. "
+                        "Architecture is taken from the checkpoint, not the size flags.")
     p.add_argument("--seed", type=int, default=1337)
     args = p.parse_args()
 
@@ -100,17 +104,37 @@ def main():
     splits = {"train": data[:n], "val": data[n:]}
 
     # --- Model ------------------------------------------------------------
-    config = GPTConfig(
-        vocab_size=tokenizer.vocab_size,
-        block_size=args.block_size,
-        n_layer=args.n_layer,
-        n_head=args.n_head,
-        n_embd=args.n_embd,
-    )
+    resume_ckpt = None
+    if args.init_from:
+        # Resuming: take the architecture from the checkpoint so the weights fit,
+        # and ignore the size flags (they may not match the saved model).
+        resume_ckpt = torch.load(args.init_from, map_location=device)
+        config = GPTConfig(**resume_ckpt["config"])
+        print(f"Resuming from {args.init_from}")
+    else:
+        config = GPTConfig(
+            vocab_size=tokenizer.vocab_size,
+            block_size=args.block_size,
+            n_layer=args.n_layer,
+            n_head=args.n_head,
+            n_embd=args.n_embd,
+        )
+
     model = GPT(config).to(device)
+    if resume_ckpt is not None:
+        model.load_state_dict(resume_ckpt["model"])
     print(f"Model has {model.num_params():,} parameters")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    start_iter = 0
+    if resume_ckpt is not None:
+        # Older checkpoints saved only weights; restore optimizer + step if present.
+        if "optimizer" in resume_ckpt:
+            optimizer.load_state_dict(resume_ckpt["optimizer"])
+            start_iter = resume_ckpt.get("iter", 0)
+            print(f"Restored optimizer state; continuing from step {start_iter}")
+        else:
+            print("Checkpoint has weights only — warm restart with a fresh optimizer")
 
     # --- Training loop ----------------------------------------------------
     os.makedirs(args.out_dir, exist_ok=True)
@@ -118,28 +142,41 @@ def main():
     # Save the tokenizer once up front — it never changes during training.
     save_tokenizer(tokenizer, os.path.join(args.out_dir, "tokenizer.json"))
 
-    def save_checkpoint():
-        torch.save({"model": model.state_dict(), "config": config.__dict__}, ckpt_path)
+    def save_checkpoint(step):
+        # Save the optimizer state and step too, so this run can be resumed
+        # exactly later with --init-from. Inference scripts just read "model".
+        torch.save({
+            "model": model.state_dict(),
+            "config": config.__dict__,
+            "optimizer": optimizer.state_dict(),
+            "iter": step,
+        }, ckpt_path)
+
+    # Always use the model's own context length (when resuming this comes from
+    # the checkpoint, which may differ from the --block-size flag).
+    block_size = config.block_size
 
     best_val = float("inf")
     t0 = time.time()
-    for it in range(1, args.max_iters + 1):
+    # Step numbers are absolute: when resuming they continue from where we left off.
+    end_iter = start_iter + args.max_iters
+    for step in range(start_iter + 1, end_iter + 1):
         # Evaluate periodically so you can watch progress — and checkpoint as we
         # go, so a long run is safe to interrupt and the model is testable mid-run.
-        if it % args.eval_interval == 0 or it == 1:
-            losses = estimate_loss(model, splits, args.block_size, args.batch_size, device)
+        if step % args.eval_interval == 0 or step == start_iter + 1:
+            losses = estimate_loss(model, splits, block_size, args.batch_size, device)
             dt = time.time() - t0
             # Keep the best model by validation loss, not just the most recent one.
             note = ""
             if losses["val"] < best_val:
                 best_val = losses["val"]
-                save_checkpoint()
+                save_checkpoint(step)
                 note = "  (saved best)"
-            print(f"step {it:>5} | train loss {losses['train']:.3f} | "
+            print(f"step {step:>5} | train loss {losses['train']:.3f} | "
                   f"val loss {losses['val']:.3f} | {dt:.1f}s{note}", flush=True)
 
         # One optimization step:
-        xb, yb = get_batch(splits["train"], args.block_size, args.batch_size, device)
+        xb, yb = get_batch(splits["train"], block_size, args.batch_size, device)
         _, loss = model(xb, yb)            # forward pass: how wrong are we?
         optimizer.zero_grad(set_to_none=True)
         loss.backward()                    # backward pass: compute gradients
@@ -147,9 +184,9 @@ def main():
 
     # --- Save final -------------------------------------------------------
     # Only overwrite the saved model if the final state is the best we've seen.
-    final = estimate_loss(model, splits, args.block_size, args.batch_size, device)
+    final = estimate_loss(model, splits, block_size, args.batch_size, device)
     if final["val"] <= best_val:
-        save_checkpoint()
+        save_checkpoint(end_iter)
     print(f"\nBest val loss {min(best_val, final['val']):.3f}; checkpoint at {ckpt_path}")
     print(f"Now generate text with:  python generate.py --prompt \"Once upon a time\"")
 
