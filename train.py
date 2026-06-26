@@ -114,14 +114,29 @@ def main():
 
     # --- Training loop ----------------------------------------------------
     os.makedirs(args.out_dir, exist_ok=True)
+    ckpt_path = os.path.join(args.out_dir, "model.pt")
+    # Save the tokenizer once up front — it never changes during training.
+    save_tokenizer(tokenizer, os.path.join(args.out_dir, "tokenizer.json"))
+
+    def save_checkpoint():
+        torch.save({"model": model.state_dict(), "config": config.__dict__}, ckpt_path)
+
+    best_val = float("inf")
     t0 = time.time()
     for it in range(1, args.max_iters + 1):
-        # Evaluate periodically so you can watch progress.
+        # Evaluate periodically so you can watch progress — and checkpoint as we
+        # go, so a long run is safe to interrupt and the model is testable mid-run.
         if it % args.eval_interval == 0 or it == 1:
             losses = estimate_loss(model, splits, args.block_size, args.batch_size, device)
             dt = time.time() - t0
+            # Keep the best model by validation loss, not just the most recent one.
+            note = ""
+            if losses["val"] < best_val:
+                best_val = losses["val"]
+                save_checkpoint()
+                note = "  (saved best)"
             print(f"step {it:>5} | train loss {losses['train']:.3f} | "
-                  f"val loss {losses['val']:.3f} | {dt:.1f}s")
+                  f"val loss {losses['val']:.3f} | {dt:.1f}s{note}", flush=True)
 
         # One optimization step:
         xb, yb = get_batch(splits["train"], args.block_size, args.batch_size, device)
@@ -130,11 +145,12 @@ def main():
         loss.backward()                    # backward pass: compute gradients
         optimizer.step()                   # nudge the weights
 
-    # --- Save -------------------------------------------------------------
-    ckpt_path = os.path.join(args.out_dir, "model.pt")
-    torch.save({"model": model.state_dict(), "config": config.__dict__}, ckpt_path)
-    save_tokenizer(tokenizer, os.path.join(args.out_dir, "tokenizer.json"))
-    print(f"\nSaved checkpoint to {ckpt_path}")
+    # --- Save final -------------------------------------------------------
+    # Only overwrite the saved model if the final state is the best we've seen.
+    final = estimate_loss(model, splits, args.block_size, args.batch_size, device)
+    if final["val"] <= best_val:
+        save_checkpoint()
+    print(f"\nBest val loss {min(best_val, final['val']):.3f}; checkpoint at {ckpt_path}")
     print(f"Now generate text with:  python generate.py --prompt \"Once upon a time\"")
 
 
