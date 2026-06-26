@@ -105,6 +105,26 @@ pool per run — progress is measured in steps and falling `val loss`, not epoch
 On an M1 Pro, ~500 MB fits in RAM with the current code; for much larger slices
 you'd want a memory-mapped token cache.
 
+## Instruction tuning (teach it to follow instructions)
+
+A base model only *continues* text — it won't answer "Explain why the sky is
+blue." Instruction tuning is a second training stage that teaches the model to
+treat input as a request to fulfill. You train it on (instruction → response)
+pairs in a fixed template, computing loss **only on the response** so it learns
+to answer rather than echo.
+
+```bash
+.venv/bin/python download_alpaca.py            # ~52k instruction/response pairs
+.venv/bin/python finetune.py --base out/model.pt   # adapt your trained base model
+.venv/bin/python ask.py --prompt "Give me three tips for studying."
+```
+
+Honest expectation: on a small from-scratch base, you'll clearly see the
+*behavior* flip from "continue text" to "produce an answer," but the answers'
+*content* stays weak — quality is capped by the base model. The mechanism is the
+real lesson here. `instruct.py` holds the template; `finetune.py` does the
+masked training; `ask.py` wraps prompts in the template for inference.
+
 ## Files
 
 | File            | What it is                                                |
@@ -116,6 +136,10 @@ you'd want a memory-mapped token cache.
 | `chat.py`         | Interactive prompt loop.                                |
 | `download_data.sh`| Fetches the small corpora (Shakespeare, WikiText-2).    |
 | `download_fineweb.py`| Streams a slice of FineWeb-Edu (real web text).      |
+| `download_alpaca.py`| Fetches the Alpaca instruction dataset.              |
+| `instruct.py`     | The instruction prompt template.                       |
+| `finetune.py`     | Instruction-tune a base model (loss on response only). |
+| `ask.py`          | Ask the instruction-tuned model questions.             |
 | `out/`            | Saved model + tokenizer (created by training).          |
 
 ## What this is *not*

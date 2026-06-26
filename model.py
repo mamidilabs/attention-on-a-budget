@@ -171,26 +171,32 @@ class GPT(nn.Module):
 
         loss = None
         if targets is not None:
-            # Cross-entropy compares predicted next-char distribution to the real next char.
+            # Cross-entropy compares predicted next-token distribution to the real
+            # next token. Targets set to -1 are skipped (ignore_index): we use that
+            # for padding and, during instruction tuning, to train only on the
+            # response tokens and not the prompt.
             loss = F.cross_entropy(
                 logits.view(-1, logits.size(-1)),
                 targets.view(-1),
+                ignore_index=-1,
             )
         return logits, loss
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
+    def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None, eos_id=None):
         """
-        Autoregressive sampling: predict the next char, append it, repeat.
+        Autoregressive sampling: predict the next token, append it, repeat.
 
         - temperature < 1.0 makes output more confident/repetitive;
           > 1.0 makes it more random/creative.
-        - top_k keeps only the k most likely next chars before sampling, which
+        - top_k keeps only the k most likely next tokens before sampling, which
           cuts off the long tail of weird choices.
+        - eos_id: if given, stop as soon as this token is generated (used after
+          instruction tuning so an answer ends instead of rambling).
         """
         self.eval()
         for _ in range(max_new_tokens):
-            # Never feed more than block_size chars; crop to the most recent context.
+            # Never feed more than block_size tokens; crop to the most recent context.
             idx_cond = idx[:, -self.config.block_size:]
             logits, _ = self(idx_cond)
             logits = logits[:, -1, :] / temperature  # only the last position matters
@@ -202,6 +208,8 @@ class GPT(nn.Module):
             probs = F.softmax(logits, dim=-1)
             next_id = torch.multinomial(probs, num_samples=1)  # sample, don't just argmax
             idx = torch.cat([idx, next_id], dim=1)
+            if eos_id is not None and next_id.item() == eos_id:
+                break
         return idx
 
     def num_params(self):

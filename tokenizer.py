@@ -66,6 +66,12 @@ class BPETokenizer:
     def vocab_size(self):
         return self.enc.n_vocab
 
+    @property
+    def eos_id(self):
+        # GPT-2's "<|endoftext|>" (id 50256). We append it after each response so
+        # the model learns where an answer ends, and stop generating when it appears.
+        return self.enc.eot_token
+
     @classmethod
     def from_text(cls, text):
         return cls()  # vocabulary is pretrained, so the corpus is irrelevant here

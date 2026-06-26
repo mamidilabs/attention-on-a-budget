@@ -1,7 +1,9 @@
 .venv/
 __pycache__/
 out/
+out_instruct/
 *.pt
 
 # Training corpora are large and downloadable — keep them out of git.
 data/*.txt
+data/*.jsonl
