@@ -152,9 +152,10 @@ def main():
             "iter": step,
         }, ckpt_path)
 
-    # Always use the model's own context length (when resuming this comes from
-    # the checkpoint, which may differ from the --block-size flag).
-    block_size = config.block_size
+    # Train at the requested block size, but never exceed the model's context
+    # window (which, when resuming, comes from the checkpoint). This lets a
+    # resumed run use a smaller block to fit memory without crashing.
+    block_size = min(args.block_size, config.block_size)
 
     best_val = float("inf")
     t0 = time.time()

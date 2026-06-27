@@ -30,10 +30,14 @@ from train import get_device
 from instruct import build_example
 
 
-def load_examples(path, tokenizer, block_size):
+def load_examples(path, tokenizer, max_len):
     """
     Turn each JSONL row into a tokenized example with a known prompt/response
     boundary. We tokenize once up front; batching happens later.
+
+    `max_len` caps each example's token length. Most instruction/response pairs
+    are short, and capping bounds memory: the loss is computed over the whole
+    50k-word vocabulary at every position, so cost scales with sequence length.
     """
     eos = tokenizer.eos_id
     examples = []
@@ -46,12 +50,12 @@ def load_examples(path, tokenizer, block_size):
             response_ids = tokenizer.encode(response) + [eos]   # mark where the answer ends
             full = prompt_ids + response_ids
             # Need room for at least one response token after the prompt.
-            if len(prompt_ids) >= block_size or len(full) < 2:
+            if len(prompt_ids) >= max_len or len(full) < 2:
                 skipped += 1
                 continue
-            full = full[: block_size + 1]                       # cap to one training window
+            full = full[: max_len + 1]                          # cap to one training window
             examples.append((full, len(prompt_ids)))
-    print(f"Loaded {len(examples):,} examples ({skipped:,} skipped as too long)")
+    print(f"Loaded {len(examples):,} examples ({skipped:,} skipped: prompt longer than max_len)")
     return examples
 
 
@@ -98,7 +102,9 @@ def main():
     p.add_argument("--data", default="data/alpaca.jsonl")
     p.add_argument("--out-dir", default="out_instruct")
     p.add_argument("--max-iters", type=int, default=3000)
-    p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--max-len", type=int, default=128,
+                   help="cap example length in tokens; lower this if you hit out-of-memory")
     p.add_argument("--lr", type=float, default=1e-4, help="lower than pretraining: we're nudging")
     p.add_argument("--eval-interval", type=int, default=250)
     p.add_argument("--seed", type=int, default=1337)
@@ -121,7 +127,10 @@ def main():
     pad_id = tokenizer.eos_id
 
     # --- Build instruction examples ---------------------------------------
-    examples = load_examples(args.data, tokenizer, config.block_size)
+    # Never exceed the model's context window, but cap shorter to save memory.
+    max_len = min(args.max_len, config.block_size)
+    print(f"Capping examples to {max_len} tokens")
+    examples = load_examples(args.data, tokenizer, max_len)
     n = int(0.98 * len(examples))
     train_ex, val_ex = examples[:n], examples[n:]
 
