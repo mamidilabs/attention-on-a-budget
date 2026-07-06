@@ -3,6 +3,7 @@ __pycache__/
 out/
 out_instruct/
 *.pt
+.claude/
 
 # Training corpora are large and downloadable — keep them out of git.
 data/*.txt

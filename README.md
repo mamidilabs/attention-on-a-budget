@@ -1,7 +1,7 @@
-# tiny-gpt — a small language model from scratch
+# Attention on a Budget
 
-A small GPT (the same architecture behind ChatGPT, just tiny) that you train
-yourself on a plain text file. It learns to predict the next token, and by
+A GPT built from scratch on a 16 GB laptop — the same architecture behind
+ChatGPT, just tiny — that you train yourself on a plain text file. It learns to predict the next token, and by
 doing that over and over it learns to *generate* text from a prompt.
 
 It supports two tokenizers, and switching between them is the single biggest
